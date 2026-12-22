@@ -38,7 +38,7 @@ Daarna is elke `git push` naar `main` automatisch live.
 - Eenmalig: repo → Settings → Secrets and variables → Actions → secret `GEMINI_API_KEY`.
 - Nieuwe foto voor een bestaand recept: zet een leeg bestand `regenerate-hero` in de map, of start de workflow handmatig met de map-naam.
 - Eigen prompt: zet een Engelse prompt in `public/<slug>/hero-prompt.txt`.
-- Model wijzigen: repo-variabelen `IMAGEN_MODEL` (standaard `imagen-4.0-generate-001`) en `GEMINI_TEXT_MODEL` (standaard `gemini-2.5-flash`).
+- Model wijzigen: repo-variabelen `IMAGEN_MODEL` (standaard: het nieuwste beeldmodel dat je sleutel kan gebruiken) en `GEMINI_TEXT_MODEL` (standaard `gemini-2.5-flash`).
 
 ## Pestle import
 

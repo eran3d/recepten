@@ -12,7 +12,7 @@ beschrijving en ingrediënten uit de JSON-LD.
 
 Omgeving:
   GEMINI_API_KEY      verplicht
-  IMAGEN_MODEL        standaard imagen-4.0-generate-001
+  IMAGEN_MODEL        optioneel; anders kiest het script het nieuwste beeldmodel van je sleutel
   GEMINI_TEXT_MODEL   standaard gemini-2.5-flash
   ONLY_SLUG           optioneel: alleen dit recept (forceert een nieuwe foto)
 """
@@ -23,7 +23,6 @@ from PIL import Image
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "public"
 API = "https://generativelanguage.googleapis.com/v1beta/models"
 KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-IMAGEN_MODEL = os.environ.get("IMAGEN_MODEL") or "imagen-4.0-generate-001"
 TEXT_MODEL = os.environ.get("GEMINI_TEXT_MODEL") or "gemini-2.5-flash"
 ONLY = (os.environ.get("ONLY_SLUG") or "").strip().strip("/")
 SIZE = (900, 672)  # zelfde formaat als de bestaande foto's
@@ -33,6 +32,49 @@ STYLE = (
     "on a rustic wooden table, soft natural window light, shallow depth of field, appetizing, "
     "realistic textures, no text, no hands, no people."
 )
+
+
+def list_models():
+    models, token = [], ""
+    while True:
+        url = f"{API}?pageSize=1000" + (f"&pageToken={token}" if token else "")
+        req = urllib.request.Request(url, headers={"x-goog-api-key": KEY})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.load(r)
+        models += data.get("models", [])
+        token = data.get("nextPageToken")
+        if not token:
+            return models
+
+
+def version_key(name):
+    return [int(n) for n in re.findall(r"\d+", name)]
+
+
+def pick_image_model():
+    """Geeft (model, methode). IMAGEN_MODEL wint; anders het nieuwste beschikbare beeldmodel."""
+    models = list_models()
+    image = [m for m in models if "imag" in m["name"]]
+    print("Beschikbare beeldmodellen: " + ", ".join(
+        f'{m["name"].split("/")[-1]} ({"/".join(m.get("supportedGenerationMethods", []))})' for m in image))
+    if os.environ.get("IMAGEN_MODEL"):
+        want = os.environ["IMAGEN_MODEL"]
+        m = next((m for m in models if m["name"].endswith("/" + want)), None)
+        methods = m.get("supportedGenerationMethods", []) if m else []
+        return want, "predict" if "predict" in methods or "imagen" in want else "generateContent"
+    imagen = [m["name"].split("/")[-1] for m in image
+              if m["name"].split("/")[-1].startswith("imagen") and "predict" in m.get("supportedGenerationMethods", [])]
+    # standaardvariant boven fast/ultra, en de nieuwste versie eerst
+    imagen.sort(key=lambda n: ("fast" not in n and "ultra" not in n, version_key(n)), reverse=True)
+    if imagen:
+        return imagen[0], "predict"
+    gem = [m["name"].split("/")[-1] for m in image
+           if m["name"].split("/")[-1].startswith("gemini")
+           and "generateContent" in m.get("supportedGenerationMethods", [])]
+    gem.sort(key=lambda n: ("preview" not in n, version_key(n)), reverse=True)
+    if gem:
+        return gem[0], "generateContent"
+    raise RuntimeError("geen beeldmodel beschikbaar voor deze sleutel")
 
 
 def post(model, method, body):
@@ -76,19 +118,40 @@ def make_prompt(folder, data):
         return fallback
 
 
-def generate(folder):
+def render(model, method, prompt):
+    if method == "predict":
+        res = post(model, "predict", {
+            "instances": [{"prompt": prompt}],
+            "parameters": {"sampleCount": 1, "aspectRatio": "4:3", "personGeneration": "dont_allow"},
+        })
+        preds = res.get("predictions") or []
+        if preds and "bytesBase64Encoded" in preds[0]:
+            return base64.b64decode(preds[0]["bytesBase64Encoded"])
+        raise RuntimeError(f"geen afbeelding terug: {json.dumps(res)[:300]}")
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "4:3"}},
+    }
+    try:
+        res = post(model, "generateContent", body)
+    except RuntimeError as e:
+        if "HTTP 400" not in str(e):
+            raise
+        body["generationConfig"] = {"responseModalities": ["TEXT", "IMAGE"]}
+        res = post(model, "generateContent", body)
+    for part in res.get("candidates", [{}])[0].get("content", {}).get("parts", []):
+        inline = part.get("inlineData") or part.get("inline_data")
+        if inline and inline.get("data"):
+            return base64.b64decode(inline["data"])
+    raise RuntimeError(f"geen afbeelding terug: {json.dumps(res)[:300]}")
+
+
+def generate(folder, model, method):
     page = (folder / "index.html").read_text()
     data = recipe_data(page)
     prompt = make_prompt(folder, data)
     print(f"  prompt: {prompt}")
-    res = post(IMAGEN_MODEL, "predict", {
-        "instances": [{"prompt": prompt}],
-        "parameters": {"sampleCount": 1, "aspectRatio": "4:3", "personGeneration": "dont_allow"},
-    })
-    preds = res.get("predictions") or []
-    if not preds or "bytesBase64Encoded" not in preds[0]:
-        raise RuntimeError(f"geen afbeelding terug: {json.dumps(res)[:300]}")
-    img = Image.open(io.BytesIO(base64.b64decode(preds[0]["bytesBase64Encoded"]))).convert("RGB")
+    img = Image.open(io.BytesIO(render(model, method, prompt))).convert("RGB")
     # bijsnijden naar 900x672 (4:3) en verkleinen
     w, h = img.size
     target = SIZE[0] / SIZE[1]
@@ -121,11 +184,13 @@ def main():
     if not todo:
         print("Alle recepten hebben al een foto.")
         return 0
+    model, method = pick_image_model()
+    print(f"Beeldmodel: {model} ({method})")
     failed = 0
     for folder in todo:
         print(f"→ {folder.name}")
         try:
-            generate(folder)
+            generate(folder, model, method)
             print("  ✓ hero.jpg gemaakt")
         except Exception as e:
             failed += 1
