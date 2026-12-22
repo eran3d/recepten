@@ -1,0 +1,60 @@
+name: Hero-foto's (Imagen)
+
+# Maakt met Imagen een hero.jpg voor elk recept zonder foto, of met een
+# `regenerate-hero`-bestand in de map. Handmatig starten kan ook (GitHub-app:
+# Actions → Hero-foto's → Run workflow), eventueel voor één recept.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "public/**/index.html"
+      - "public/**/regenerate-hero"
+      - "public/**/hero-prompt.txt"
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Alleen dit recept opnieuw (map-naam, bv. vega-pasta-pesto). Leeg = alle recepten zonder foto."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hero-fotos
+  cancel-in-progress: false
+
+jobs:
+  hero:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install pillow
+
+      - name: Foto's maken
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          IMAGEN_MODEL: ${{ vars.IMAGEN_MODEL }}
+          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL }}
+          ONLY_SLUG: ${{ github.event.inputs.slug }}
+        run: python scripts/generate_heroes.py
+
+      - name: Committen en pushen
+        if: always()
+        run: |
+          git add -A public
+          if git diff --cached --quiet; then
+            echo "Niets te committen."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Hero-foto's (Imagen)"
+          git pull --rebase origin main
+          git push origin HEAD:main

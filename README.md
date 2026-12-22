@@ -31,6 +31,15 @@ Zie ook `Jarvis/docs/cloudflare-workers-static-assets.md`.
 
 Daarna is elke `git push` naar `main` automatisch live.
 
+## Hero-foto's via GitHub Actions
+
+`.github/workflows/hero-fotos.yml` maakt met Imagen (Gemini API) een `hero.jpg` voor elk recept zonder foto, ook als het recept niet via de Jarvis-skill is toegevoegd. Werkt zonder Mac.
+
+- Eenmalig: repo → Settings → Secrets and variables → Actions → secret `GEMINI_API_KEY`.
+- Nieuwe foto voor een bestaand recept: zet een leeg bestand `regenerate-hero` in de map, of start de workflow handmatig met de map-naam.
+- Eigen prompt: zet een Engelse prompt in `public/<slug>/hero-prompt.txt`.
+- Model wijzigen: repo-variabelen `IMAGEN_MODEL` (standaard `imagen-4.0-generate-001`) en `GEMINI_TEXT_MODEL` (standaard `gemini-2.5-flash`).
+
 ## Pestle import
 
 Open een recept-URL (bv. `https://recepten.jal.ink/shakshuka/`), deel naar Pestle of plak de URL in Pestle → Import. Pestle leest de JSON-LD.
